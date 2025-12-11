@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="id" class="scroll-smooth">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Undangan Pernikahan Allan Sherir & Sumyati</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Font Icons (Lucide Icons) -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Load Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, addDoc, onSnapshot, collection, query, serverTimestamp, orderBy } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // Atur log level untuk debugging Firestore
+        setLogLevel('debug');
+
+        // Variabel global dari lingkungan Canvas
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let app, db, auth, userId;
+
+        // --- Gemini API Setup ---
+        const GEMINI_API_KEY = ""; // Gunakan string kosong untuk lingkungan Canvas
+        const GEMINI_MODEL = "gemini-2.5-flash-preview-09-2025";
+        const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`;
+
+        // Helper function for exponential backoff retry
+        async function retryFetch(url, options, retries = 3) {
+            for (let i = 0; i < retries; i++) {
+                try {
+                    const response = await fetch(url, options);
+                    if (response.ok) return response;
+                    if (response.status === 429 && i < retries - 1) { // Too Many Requests
+                        const delay = Math.pow(2, i) * 1000 + Math.random() * 1000;
+                        console.log(`Rate limit exceeded. Retrying in ${delay / 1000}s...`);
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        continue;
+                    }
+                    throw new Error(`API response error: ${response.status} ${response.statusText}`);
+                } catch (error) {
+                    if (i === retries - 1) throw error;
+                    const delay = Math.pow(2, i) * 1000 + Math.random() * 1000;
+                    console.log(`Fetch error. Retrying in ${delay / 1000}s...`);
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                }
+            }
+        }
+
+        async function callGeminiApi(prompt, systemInstruction) {
+            const payload = {
+                contents: [{ parts: [{ text: prompt }] }],
+                systemInstruction: { parts: [{ text: systemInstruction }] },
+            };
+
+            const options = {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            };
+
+            const response = await retryFetch(GEMINI_API_URL, options);
+            const result = await response.json();
+
+            if (result.candidates && result.candidates.length > 0 && result.candidates[0].content?.parts?.[0]?.text) {
+                return result.candidates[0].content.parts[0].text;
+            } else {
+                throw new Error("Failed to generate content from Gemini API.");
+            }
+        }
+
+        // Inisialisasi Firebase dan Autentikasi
+        async function initFirebase() {
+            try {
+                if (Object.keys(firebaseConfig).length > 0) {
+                    app = initializeApp(firebaseConfig);
+                    db = getFirestore(app);
+                    auth = getAuth(app);
+                    
+                    if (initialAuthToken) {
+                        await signInWithCustomToken(auth, initialAuthToken);
+                        console.log("Signed in with custom token.");
+                    } else {
+                        await signInAnonymously(auth);
+                        console.log("Signed in anonymously.");
+                    }
+                    
+                    onAuthStateChanged(auth, (user) => {
+                        if (user) {
+                            userId = user.uid;
+                            console.log("User ID:", userId);
+                            // Setelah autentikasi, inisialisasi fungsionalitas yang membutuhkan Firestore
+                            initializeFirestoreFeatures();
+                        } else {
+                            console.log("User logged out or not authenticated.");
+                            // Jika tidak ada user, buat ID sementara
+                            userId = crypto.randomUUID();
+                            initializeFirestoreFeatures();
+                        }
+                    });
+                } else {
+                    console.error("Firebase configuration is missing. Firestore features will be disabled.");
+                    // Inisialisasi fitur non-Firestore
+                    initializeNonFirestoreFeatures();
+                }
+            } catch (error) {
+                console.error("Error during Firebase initialization or authentication:", error);
+                initializeNonFirestoreFeatures();
+            }
+        }
+
+        function initializeNonFirestoreFeatures() {
+            // Placeholder for features that don't need Firestore
+            initCountdownTimer();
+            initParallaxScroll();
+            initObserverAnimations();
+            setupOpenButton();
+            setupCopyGiftInfo();
+            setupGeminiFeatures(); // Panggil fitur Gemini
+        }
+
+        function initializeFirestoreFeatures() {
+            initCountdownTimer();
+            initParallaxScroll();
+            initObserverAnimations();
+            setupOpenButton();
+            setupRsvpForm();
+            setupGreetingForm();
+            loadGreetings();
+            setupCopyGiftInfo();
+            setupGeminiFeatures(); // Panggil fitur Gemini
+        }
+
+        // --- Variabel Konstan Data Acara ---
+        const WEDDING_DATE = new Date("2026-02-01T09:00:00").getTime();
+        const TO_GUEST = getUrlParameter('to') || 'Bapak/Ibu/Saudara/i';
+        document.getElementById('to-guest-name').textContent = TO_GUEST;
+
+        // --- Fungsi Helper untuk URL Parameter ---
+        function getUrlParameter(name) {
+            name = name.replace(/[\[]/, '\\[').replace(/[\]]/, '\\]');
+            const regex = new RegExp('[\\?&]' + name + '=([^&#]*)');
+            const results = regex.exec(location.search);
+            return results === null ? '' : decodeURIComponent(results[1].replace(/\+/g, ' '));
+        }
+
+        // --- Countdown Timer ---
+        function initCountdownTimer() {
+            const countdownEl = document.getElementById('countdown-timer');
+            if (!countdownEl) return;
+
+            const updateCountdown = () => {
+                const now = new Date().getTime();
+                const distance = WEDDING_DATE - now;
+
+                const days = Math.floor(distance / (1000 * 60 * 60 * 24));
+                const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+                const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
+                const seconds = Math.floor((distance % (1000 * 60)) / 1000);
+
+                if (distance < 0) {
+                    countdownEl.innerHTML = `
+                        <div class="text-xl font-serif-classic text-deep-gold">Acara Sedang Berlangsung!</div>
+                    `;
+                    clearInterval(interval);
+                    return;
+                }
+
+                countdownEl.innerHTML = `
+                    <div class="flex flex-col items-center mx-2 p-2 bg-white/70 rounded-lg shadow-md min-w-[60px]">
+                        <span class="text-3xl font-serif-classic text-dark-cocoa">${String(days).padStart(2, '0')}</span>
+                        <span class="text-xs uppercase mt-1">Hari</span>
+                    </div>
+                    <span class="text-2xl text-deep-gold">:</span>
+                    <div class="flex flex-col items-center mx-2 p-2 bg-white/70 rounded-lg shadow-md min-w-[60px]">
+                        <span class="text-3xl font-serif-classic text-dark-cocoa">${String(hours).padStart(2, '0')}</span>
+                        <span class="text-xs uppercase mt-1">Jam</span>
+                    </div>
+                    <span class="text-2xl text-deep-gold">:</span>
+                    <div class="flex flex-col items-center mx-2 p-2 bg-white/70 rounded-lg shadow-md min-w-[60px]">
+                        <span class="text-3xl font-serif-classic text-dark-cocoa">${String(minutes).padStart(2, '0')}</span>
+                        <span class="text-xs uppercase mt-1">Menit</span>
+                    </div>
+                    <span class="text-2xl text-deep-gold">:</span>
+                    <div class="flex flex-col items-center mx-2 p-2 bg-white/70 rounded-lg shadow-md min-w-[60px]">
+                        <span class="text-3xl font-serif-classic text-dark-cocoa">${String(seconds).padStart(2, '0')}</span>
+                        <span class="text-xs uppercase mt-1">Detik</span>
+                    </div>
+                `;
+            };
+
+            updateCountdown();
+            const interval = setInterval(updateCountdown, 1000);
+        }
+
+        // --- Parallax Effect Sederhana pada Hero Image ---
+        function initParallaxScroll() {
+            const heroImage = document.getElementById('hero-image-parallax');
+            if (!heroImage) return;
+
+            window.addEventListener('scroll', () => {
+                const scrollPosition = window.pageYOffset;
+                // Geser gambar ke atas dengan kecepatan 0.5 kali scroll
+                heroImage.style.transform = `translateY(${scrollPosition * 0.5}px)`;
+            });
+        }
+
+        // --- Animasi Scroll (IntersectionObserver) ---
+        function initObserverAnimations() {
+            const observer = new IntersectionObserver((entries) => {
+                entries.forEach(entry => {
+                    if (entry.isIntersecting) {
+                        entry.target.classList.add('animate-in-view');
+                        // Hanya observasi sekali
+                        observer.unobserve(entry.target);
+                    }
+                });
+            }, {
+                rootMargin: '0px',
+                threshold: 0.1
+            });
+
+            // Target elemen dengan class 'animate-on-scroll'
+            document.querySelectorAll('.animate-on-scroll').forEach(el => {
+                observer.observe(el);
+            });
+        }
+
+        // --- Music & Opening Screen Control ---
+        function setupOpenButton() {
+            const openBtn = document.getElementById('open-invitation-btn');
+            const openingScreen = document.getElementById('opening-screen');
+            const mainContent = document.getElementById('main-content');
+            const backgroundMusic = document.getElementById('background-music');
+
+            if (!openBtn) return;
+
+            openBtn.addEventListener('click', () => {
+                // Sembunyikan opening screen dengan transisi lembut
+                openingScreen.classList.add('opacity-0');
+                setTimeout(() => {
+                    openingScreen.classList.add('hidden');
+                    mainContent.classList.remove('opacity-0', 'hidden');
+                    mainContent.classList.add('opacity-100');
+                }, 500); // Durasi transisi opacity
+
+                // Putar musik (dengan penanganan error jika tidak berhasil autoplay)
+                if (backgroundMusic) {
+                    backgroundMusic.volume = 0.5; // Set volume sedikit lebih rendah
+                    const playPromise = backgroundMusic.play();
+                    if (playPromise !== undefined) {
+                        playPromise.catch(error => {
+                            console.log("Autoplay ditolak. Tombol play/pause tetap terlihat.");
+                        });
+                    }
+                }
+
+                // Tampilkan tombol kontrol musik
+                document.getElementById('music-control-btn').classList.remove('hidden');
+            });
+        }
+
+        // --- Kontrol Musik ---
+        window.toggleMusic = function() {
+            const music = document.getElementById('background-music');
+            const icon = document.getElementById('music-icon');
+            if (music.paused) {
+                music.play();
+                icon.innerHTML = `<i data-lucide="volume-2" class="w-5 h-5"></i>`;
+            } else {
+                music.pause();
+                icon.innerHTML = `<i data-lucide="volume-x" class="w-5 h-5"></i>`;
+            }
+            // Re-render lucide icons
+            lucide.createIcons();
+        }
+
+        // --- Firestore: RSVP Form Submission ---
+        function setupRsvpForm() {
+            const rsvpForm = document.getElementById('rsvp-form');
+            if (!rsvpForm || !db || !userId) return;
+
+            rsvpForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const name = document.getElementById('rsvp-name').value;
+                const status = document.getElementById('rsvp-status').value;
+                const message = document.getElementById('rsvp-message');
+
+                if (!name || !status) {
+                    message.textContent = 'Mohon isi Nama dan Status Kehadiran.';
+                    message.classList.remove('hidden', 'text-deep-gold');
+                    message.classList.add('text-red-600');
+                    return;
+                }
+
+                try {
+                    const collectionPath = `/artifacts/${appId}/public/data/wedding_rsvps`;
+                    await addDoc(collection(db, collectionPath), {
+                        name: name,
+                        status: status,
+                        timestamp: serverTimestamp(),
+                        guestId: userId,
+                        toGuest: TO_GUEST // Simpan tamu yang diundang
+                    });
+                    
+                    rsvpForm.reset();
+                    message.textContent = 'Konfirmasi kehadiran berhasil dikirim! Terima kasih.';
+                    message.classList.remove('hidden', 'text-red-600');
+                    message.classList.add('text-deep-gold');
+                } catch (error) {
+                    console.error("Error submitting RSVP:", error);
+                    message.textContent = 'Gagal mengirim konfirmasi. Silakan coba lagi.';
+                    message.classList.remove('hidden', 'text-deep-gold');
+                    message.classList.add('text-red-600');
+                }
+            });
+        }
+
+        // --- Firestore: Greeting Form Submission ---
+        function setupGreetingForm() {
+            const greetingForm = document.getElementById('greeting-form');
+            if (!greetingForm || !db || !userId) return;
+
+            greetingForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const name = document.getElementById('greeting-name').value;
+                const greeting = document.getElementById('greeting-text').value;
+                const message = document.getElementById('greeting-message');
+
+                if (!name || !greeting) {
+                    message.textContent = 'Mohon isi Nama dan Ucapan.';
+                    message.classList.remove('hidden', 'text-deep-gold');
+                    message.classList.add('text-red-600');
+                    return;
+                }
+
+                try {
+                    const collectionPath = `/artifacts/${appId}/public/data/wedding_greetings`;
+                    await addDoc(collection(db, collectionPath), {
+                        name: name,
+                        greeting: greeting,
+                        timestamp: serverTimestamp(),
+                        guestId: userId,
+                    });
+                    
+                    greetingForm.reset();
+                    message.textContent = 'Ucapan berhasil dikirim! Terima kasih atas doanya.';
+                    message.classList.remove('hidden', 'text-red-600');
+                    message.classList.add('text-deep-gold');
+                } catch (error) {
+                    console.error("Error submitting Greeting:", error);
+                    message.textContent = 'Gagal mengirim ucapan. Silakan coba lagi.';
+                    message.classList.remove('hidden', 'text-deep-gold');
+                    message.classList.add('text-red-600');
+                }
+            });
+        }
+
+        // --- Firestore: Load Greetings (Real-time) ---
+        function loadGreetings() {
+            if (!db) return;
+            
+            const greetingsContainer = document.getElementById('greetings-container');
+            const collectionPath = `/artifacts/${appId}/public/data/wedding_greetings`;
+            const q = query(collection(db, collectionPath), orderBy("timestamp", "desc"));
+
+            onSnapshot(q, (snapshot) => {
+                greetingsContainer.innerHTML = '';
+                if (snapshot.empty) {
+                    greetingsContainer.innerHTML = '<p class="text-center text-dark-cocoa/70 italic">Belum ada ucapan. Jadilah yang pertama!</p>';
+                    return;
+                }
+                
+                snapshot.forEach((doc) => {
+                    const data = doc.data();
+                    const date = data.timestamp ? new Date(data.timestamp.toDate()).toLocaleDateString('id-ID') : 'Baru saja';
+                    
+                    const greetingCard = `
+                        <div class="p-4 bg-soft-ivory/80 rounded-lg shadow-md mb-4 border-l-4 border-deep-gold/70">
+                            <p class="font-serif-classic text-lg font-semibold text-dark-cocoa">${data.name}</p>
+                            <p class="text-sm text-dark-cocoa/80 mb-2 italic">${date}</p>
+                            <p class="text-dark-cocoa">${data.greeting}</p>
+                        </div>
+                    `;
+                    greetingsContainer.innerHTML += greetingCard;
+                });
+                
+                // Re-render lucide icons if any were used dynamically
+                lucide.createIcons();
+            }, (error) => {
+                console.error("Error loading greetings: ", error);
+                greetingsContainer.innerHTML = '<p class="text-center text-red-600 italic">Gagal memuat ucapan tamu.</p>';
+            });
+        }
+
+        // --- Copy Bank Info ---
+        function setupCopyGiftInfo() {
+            window.copyTextToClipboard = function(text, btnId, msgId) {
+                const button = document.getElementById(btnId);
+                const originalText = button.innerHTML;
+                
+                // Menggunakan document.execCommand('copy') sebagai fallback di iframe
+                const textarea = document.createElement('textarea');
+                textarea.value = text;
+                document.body.appendChild(textarea);
+                textarea.select();
+                try {
+                    const successful = document.execCommand('copy');
+                    const msg = successful ? 'Berhasil disalin!' : 'Gagal menyalin.';
+                    
+                    button.innerHTML = `<i data-lucide="check" clas
